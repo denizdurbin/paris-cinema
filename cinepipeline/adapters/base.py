@@ -10,6 +10,8 @@ class AdapterResult:
     screenings: list[Screening]
     ok_venues: set[str] = field(default_factory=set)
     failed_venues: dict[str, str] = field(default_factory=dict)
+    # Fetched, but only as an out-of-date cached copy; still counted as ok.
+    stale_venues: set[str] = field(default_factory=set)
     error: str | None = None
 
     @property

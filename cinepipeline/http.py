@@ -1,4 +1,5 @@
 import asyncio
+import re
 from contextlib import asynccontextmanager
 
 import httpx
@@ -21,12 +22,20 @@ async def client():
         yield c
 
 
-async def get_text(c: httpx.AsyncClient, url: str) -> str:
+def is_stale(headers: httpx.Headers) -> bool:
+    """Whether a shared cache served this past the max-age its origin set."""
+    age = headers.get("Age", "")
+    max_age = re.search(r"\bmax-age=(\d+)", headers.get("Cache-Control", ""))
+    return age.isdecimal() and max_age is not None and int(age) > int(max_age.group(1))
+
+
+async def get_page(c: httpx.AsyncClient, url: str) -> tuple[str, bool]:
+    """The page body, and whether it is a stale cached copy."""
     async with GATE:
         resp = await c.get(url)
         await asyncio.sleep(MIN_DELAY)
     resp.raise_for_status()
-    return resp.text
+    return resp.text, is_stale(resp.headers)
 
 
 async def get_json(c: httpx.AsyncClient, url: str):

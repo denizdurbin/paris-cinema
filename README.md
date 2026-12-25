@@ -58,8 +58,10 @@ details are carried over from the live snapshot, for any venue and day no workin
 covers. The error is printed in the refresh log and the site shows a banner. The refresh job
 itself stays green unless every source fails; the contract check is what goes red.
 
-AlloCiné is fetched at roughly 34 requests per run, hourly, with a concurrency cap of 4, a
-delay between requests and a descriptive User-Agent. This is a personal-scale project.
+AlloCiné is fetched one page per venue (49), one at a time, with a delay between requests and
+a descriptive User-Agent. Its CDN may answer with a copy up to a day old while it refreshes in
+the background, which is common from CI runners, so stale pages are requested a second time at
+the end of the run. This is a personal-scale project.
 
 Thanks to [Paris Ciné Info](https://paris-cine.info), which is a better-curated aggregator
 than this one and was how several of these sources were found. It is not used as a data

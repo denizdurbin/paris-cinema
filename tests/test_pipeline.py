@@ -138,6 +138,22 @@ async def test_dulac_outage_keeps_its_last_known_data(tmp_path, monkeypatch, cap
     assert "5 failed venues" in captured.out
 
 
+async def test_pages_still_stale_are_reported(tmp_path, monkeypatch, capsys):
+    async def allocine_stale(self):
+        return AdapterResult(slug="allocine", screenings=[], stale_venues={"le-champo"})
+
+    async def dulac_ok(self):
+        return AdapterResult(slug="dulac", screenings=[])
+
+    monkeypatch.setattr(pipeline.AllocineAdapter, "fetch", allocine_stale)
+    monkeypatch.setattr(pipeline.DulacAdapter, "fetch", dulac_ok)
+    monkeypatch.setattr(pipeline, "_load_baseline", lambda url: {})
+    monkeypatch.delenv("TMDB_API_KEY", raising=False)
+
+    assert await pipeline.run(out_dir=tmp_path) == 0
+    assert "WARNING: allocine served stale pages for: le-champo" in capsys.readouterr().err
+
+
 def film(tmdb_id=1234, poster="/p.jpg"):
     return {"tmdb_id": tmdb_id, "title_en": "A Film", "overview": None,
             "poster_path": poster, "backdrop_path": None, "runtime": 90,

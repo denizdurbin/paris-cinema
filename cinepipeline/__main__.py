@@ -125,6 +125,9 @@ async def run(out_dir: Path = DEFAULT_OUT, baseline_url: str = BASELINE_URL) -> 
     for r in results:
         if not r.ok:
             print(f"WARNING: {r.slug} failed: {r.error}", file=sys.stderr)
+        if r.stale_venues:
+            names = ", ".join(sorted(r.stale_venues))
+            print(f"WARNING: {r.slug} served stale pages for: {names}", file=sys.stderr)
 
     if all(not r.ok for r in results):
         print("ERROR: every adapter failed; refusing to deploy", file=sys.stderr)
