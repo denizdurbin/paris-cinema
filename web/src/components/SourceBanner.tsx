@@ -10,7 +10,10 @@ export function SourceBanner({ sources }: { sources: SourceStatus[] }) {
   return (
     <div className="banner">
       {broken.length > 0 && (
-        <span>{broken.map((s) => s.slug).join(", ")} unavailable — showing older data. </span>
+        <span>
+          {broken.map((s) => s.slug).join(", ")} unavailable — some listings may be older or
+          missing.{" "}
+        </span>
       )}
       {partial.length > 0 && (
         <span>

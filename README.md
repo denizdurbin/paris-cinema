@@ -53,6 +53,11 @@ whether you can make the 20:15.
 Where sources overlap, the operator's own feed wins over AlloCiné, since the operator is
 authoritative for its own listings.
 
+When a source fails, its last known upcoming screenings, film metadata and accessibility
+details are carried over from the live snapshot, for any venue and day no working source
+covers. The error is printed in the refresh log and the site shows a banner. The refresh job
+itself stays green unless every source fails; the contract check is what goes red.
+
 AlloCiné is fetched at roughly 34 requests per run, hourly, with a concurrency cap of 4, a
 delay between requests and a descriptive User-Agent. This is a personal-scale project.
 

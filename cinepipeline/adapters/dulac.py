@@ -38,11 +38,14 @@ def _venue_for(seance: dict, salles: dict) -> str | None:
 
 
 def parse_bootstrap(payload: dict, fetched_at: datetime) -> list[Screening]:
+    # Required, unlike the fields below: a 200 without it means the API changed,
+    # which must not pass for "Dulac has nothing on".
+    seances = payload["seances_week"]
     salles = payload.get("salles_by_id", {})
     films = payload.get("films_by_id", {})
     out: list[Screening] = []
 
-    for seance in payload.get("seances_week", []):
+    for seance in seances:
         if seance.get("is_cancelled"):
             continue
         venue_id = _venue_for(seance, salles)
@@ -100,4 +103,7 @@ class DulacAdapter:
             result.ok_venues = set(CINEMA_MAP.values())
         except Exception as exc:
             result.error = f"{type(exc).__name__}: {exc}"
+            # One request serves all five venues, so they fail together. Listing
+            # them is what lets the pipeline fall back to the last good snapshot.
+            result.failed_venues = dict.fromkeys(CINEMA_MAP.values(), result.error)
         return result

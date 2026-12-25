@@ -53,3 +53,24 @@ def test_accessibility_keyed_by_canonical_venue():
         "arlequin", "majestic-bastille", "escurial", "majestic-passy", "reflet-medicis",
     }
     assert "hall_accessible" in acc["arlequin"]
+
+
+async def test_outage_marks_every_dulac_venue_failed(monkeypatch):
+    async def down(client, url):
+        raise RuntimeError("502")
+
+    monkeypatch.setattr(dulac, "get_json", down)
+    result = await dulac.DulacAdapter().fetch()
+    assert not result.ok
+    assert set(result.failed_venues) == set(dulac.CINEMA_MAP.values())
+
+
+async def test_unrecognised_response_is_a_failure_not_an_empty_programme(monkeypatch):
+    """A 200 in a new shape must not read as "Dulac has nothing on"."""
+    async def redesigned(client, url):
+        return {"data": []}
+
+    monkeypatch.setattr(dulac, "get_json", redesigned)
+    result = await dulac.DulacAdapter().fetch()
+    assert not result.ok
+    assert "seances_week" in result.error

@@ -8,7 +8,7 @@ import asyncio
 import os
 import sys
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import httpx
@@ -18,6 +18,7 @@ from cinepipeline import output
 from cinepipeline.adapters.allocine import AllocineAdapter
 from cinepipeline.adapters.dulac import DulacAdapter
 from cinepipeline.core import dedupe
+from cinepipeline.core.models import PARIS
 from cinepipeline.metadata.tmdb import FilmMeta, TMDBClient
 
 # Local convenience only: load .env if python-dotenv is installed (it is a dev
@@ -36,15 +37,29 @@ BASELINE_URL = os.environ.get(
 )
 
 
+def _venue_day(entry: dict) -> tuple[str, date]:
+    start = datetime.fromisoformat(entry["start_utc"])
+    return entry["venue_id"], start.astimezone(PARIS).date()
+
+
 def carry_forward(
-    fresh: list[dict], baseline: list[dict], failed: set[str], now: datetime
+    fresh: list[dict],
+    baseline: list[dict],
+    failed: set[tuple[str, str]],
+    now: datetime,
 ) -> list[dict]:
-    fresh_venues = {e["venue_id"] for e in fresh}
+    """Keep the baseline's upcoming screenings for each failed (source, venue).
+
+    Fresh data wins per venue and Paris day, not per venue: AlloCine lists
+    Dulac's cinemas for a day or two only, so when Dulac fails its later dates
+    have no other source and would otherwise vanish.
+    """
+    covered = {_venue_day(e) for e in fresh}
     carried = [
         e
         for e in baseline
-        if e["venue_id"] in failed
-        and e["venue_id"] not in fresh_venues
+        if (e["source"], e["venue_id"]) in failed
+        and _venue_day(e) not in covered
         and datetime.fromisoformat(e["start_utc"]) > now
     ]
     return fresh + carried
@@ -77,6 +92,18 @@ def carry_forward_films(
     return out
 
 
+def carry_forward_accessibility(
+    fresh: dict[str, dict], baseline_venues: list[dict], failed_venues: set[str]
+) -> dict[str, dict]:
+    """Keep baseline accessibility details for venues whose source failed."""
+    kept = {
+        v["id"]: v["accessibility"]
+        for v in baseline_venues
+        if v["id"] in failed_venues and v.get("accessibility")
+    }
+    return kept | fresh
+
+
 def _load_baseline(url: str) -> dict:
     try:
         r = httpx.get(url, timeout=15.0, follow_redirects=True)
@@ -95,6 +122,10 @@ async def run(out_dir: Path = DEFAULT_OUT, baseline_url: str = BASELINE_URL) -> 
         allocine.fetch(), dulac.fetch(), return_exceptions=False
     )
 
+    for r in results:
+        if not r.ok:
+            print(f"WARNING: {r.slug} failed: {r.error}", file=sys.stderr)
+
     if all(not r.ok for r in results):
         print("ERROR: every adapter failed; refusing to deploy", file=sys.stderr)
         return 1
@@ -106,11 +137,15 @@ async def run(out_dir: Path = DEFAULT_OUT, baseline_url: str = BASELINE_URL) -> 
     # An explicit override outranks that heuristic, though, because real films do
     # get programmed in cine-club slots and a manual decision should always win.
     tmdb = TMDBClient()
+
+    def wants_metadata(film_key: str | None, is_event: bool) -> bool:
+        return bool(film_key) and (not is_event or film_key in tmdb.overrides)
+
     # film_key -> display title plus matching hints. Several screenings share a
     # film_key; first non-null hint wins so runs are reproducible.
     titles: dict[str, dict] = {}
     for s in merged:
-        if not s.film_key or (s.is_event and s.film_key not in tmdb.overrides):
+        if not wants_metadata(s.film_key, s.is_event):
             continue
         hints = titles.setdefault(
             s.film_key, {"title": s.title_marquee, "year": None, "director": None}
@@ -120,29 +155,39 @@ async def run(out_dir: Path = DEFAULT_OUT, baseline_url: str = BASELINE_URL) -> 
         if hints["director"] is None:
             hints["director"] = s.film_director
     films = await tmdb.enrich(titles)
-    # Same degrade-not-vanish rule as screenings: if TMDB drops a film it
-    # matched last run, keep the baseline's metadata while it's still showing.
-    films = carry_forward_films(
-        films,
-        baseline.get("films", {}),
-        titles,
-        {k for k, v in tmdb.overrides.items() if v is None},
-    )
 
+    failed = {(r.slug, v) for r in results for v in r.failed_venues}
+    failed_venues = {v for _, v in failed}
+    accessibility = carry_forward_accessibility(
+        dulac.accessibility, baseline.get("venues", []), failed_venues
+    )
     payload = output.build_payload(
-        merged, films, list(results), dulac.accessibility, generated_at,
+        merged, films, list(results), accessibility, generated_at,
         unmatched_films=tmdb.unmatched_detail,
     )
-
-    failed = {v for r in results for v in r.failed_venues}
     payload["screenings"] = carry_forward(
         payload["screenings"], baseline.get("screenings", []), failed, generated_at
     )
 
+    # Same degrade-not-vanish rule as screenings: if TMDB drops a film it
+    # matched last run, keep the baseline's metadata while it's still showing.
+    # Runs after the screenings are final so carried ones keep their posters.
+    films = carry_forward_films(
+        films,
+        baseline.get("films", {}),
+        {
+            s["film_key"]
+            for s in payload["screenings"]
+            if wants_metadata(s["film_key"], s["is_event"])
+        },
+        {k for k, v in tmdb.overrides.items() if v is None},
+    )
+    payload["films"] = {k: m.model_dump() for k, m in films.items()}
+
     output.write(payload, out_dir)
     print(
         f"wrote {len(payload['screenings'])} screenings, "
-        f"{len(payload['films'])} films, {len(failed)} failed venues, "
+        f"{len(payload['films'])} films, {len(failed_venues)} failed venues, "
         f"{len(tmdb.unmatched)} unmatched films"
     )
     for u in tmdb.unmatched_detail:
